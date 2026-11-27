@@ -1,5 +1,18 @@
 Notes de mise à jour - Mombongo
 
+Version 1.0.1 (build 15) - Novembre 2026
+
+Nouvelles fonctionnalités et améliorations
+- Paiement Mobile Money dans la caisse : sélection de l'opérateur, saisie du numéro du payeur et estimation des frais avant validation.
+- Suivi du PayIn après l'envoi de la vente : l'application consulte le statut Moko et affiche la confirmation ou l'échec communiqué par la passerelle.
+- En cas d'indisponibilité de la consultation, l'écran indique clairement que la confirmation est impossible, conserve les références du ticket et du PayIn, et évite de soumettre à nouveau la même vente.
+- Ajout des informations de paiement électronique disponibles (référence PayIn et montants) sur l'écran de résultat et le reçu.
+- Utilisation d'une police de secours locale pour éviter l'exception de chargement des polices lorsque le téléchargement runtime est désactivé.
+
+Notes importantes
+- Une réponse HTTP 408 « Invalid Transaction Channel » ne confirme ni un débit réussi ni une annulation. Le paiement doit être rapproché avec les références affichées ; ne pas relancer la vente avant vérification.
+- Le parcours Carte bancaire reste désactivé jusqu'à validation en environnement sandbox.
+
  Version 1.0.0 - Mars 2026
 
 Nouvelles fonctionnalités

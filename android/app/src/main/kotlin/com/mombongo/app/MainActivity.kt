@@ -1,4 +1,4 @@
-package com.example.mombongo
+package com.mombongo.app
 
 import io.flutter.embedding.android.FlutterActivity
 

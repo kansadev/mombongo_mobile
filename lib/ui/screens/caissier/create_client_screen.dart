@@ -1,5 +1,6 @@
 // lib/ui/screens/caissier/create_client_screen.dart
 import 'package:flutter/material.dart';
+import 'package:mombongo/services/api_exception.dart';
 import 'package:mombongo/services/service_locator.dart';
 import 'package:mombongo/models/client.dart';
 import 'package:mombongo/utils/google_fonts_compat.dart';
@@ -7,7 +8,9 @@ import 'package:intl/intl.dart';
 import 'package:mombongo/utils/api_error_message.dart';
 
 class CreateClientScreen extends StatefulWidget {
-  const CreateClientScreen({super.key});
+  const CreateClientScreen({super.key, this.createOnly = false});
+
+  final bool createOnly;
 
   @override
   State<CreateClientScreen> createState() => _CreateClientScreenState();
@@ -210,6 +213,7 @@ class _CreateClientScreenState extends State<CreateClientScreen> {
   }
 
   Future<void> _saveClient() async {
+    if (_isLoading) return;
     debugPrint('=== DEBUT CREATION CLIENT ===');
     
     if (!_formKey.currentState!.validate()) {
@@ -224,6 +228,13 @@ class _CreateClientScreenState extends State<CreateClientScreen> {
 
     try {
       final currentUser = locator.authRepository.currentUser;
+      final idSite = int.tryParse(currentUser?.idSite ?? '');
+      if (idSite == null || idSite <= 0) {
+        throw ApiException(
+          'Aucun site actif. Reconnectez-vous avant de créer un client.',
+          400,
+        );
+      }
       debugPrint('Utilisateur actuel: ${currentUser?.nomComplet}');
       debugPrint('Site ID: ${currentUser?.idSite}');
       
@@ -242,7 +253,7 @@ class _CreateClientScreenState extends State<CreateClientScreen> {
         'genre': _selectedGenre,
         'dateNaissance': _dateNaissance?.toIso8601String(),
         'statut': true,
-        'idSite': int.tryParse(currentUser?.idSite ?? '1') ?? 1,
+        'idSite': idSite,
       };
 
       debugPrint('Données du client à créer:');
@@ -259,20 +270,24 @@ class _CreateClientScreenState extends State<CreateClientScreen> {
       debugPrint('Envoi de la requête API...');
       final response = await locator.apiService.createClient(clientData);
       debugPrint('Réponse API reçue: $response');
-      
-      // Convertir idClient en id si nécessaire
-      if (response.containsKey('idClient') && !response.containsKey('id')) {
-        final idClientValue = response['idClient'];
-        debugPrint('Conversion idClient vers id: $idClientValue (${idClientValue.runtimeType})');
-        
-        if (idClientValue is String) {
-          response['id'] = int.parse(idClientValue);
-        } else if (idClientValue is num) {
-          response['id'] = idClientValue.toInt();
-        }
-        debugPrint('ID converti: ${response['id']}');
+
+      if (response['success'] == false) {
+        throw ApiException(
+          response['message']?.toString() ?? 'La création du client a échoué.',
+          400,
+        );
       }
-      
+      final rawId = response['id'] ?? response['idClient'];
+      final id = rawId is num ? rawId.toInt() : int.tryParse('$rawId');
+      if (id == null || id <= 0) {
+        throw ApiException(
+          'Le serveur n’a pas fourni l’identifiant du client. '
+          'Recherchez le client avant de relancer la création.',
+          400,
+        );
+      }
+      response['id'] = id;
+
       // S'assurer que dateCreation est présent
       if (!response.containsKey('dateCreation') || response['dateCreation'] == null) {
         response['dateCreation'] = DateTime.now().toIso8601String();
@@ -297,7 +312,7 @@ class _CreateClientScreenState extends State<CreateClientScreen> {
         debugPrint('dateNaissance est null, sera ignoré');
       }
       
-      final client = Client.fromJson(response);
+      final client = Client.fromJson({...clientData, ...response});
       debugPrint('Client créé avec succès:');
       debugPrint('  - ID: ${client.id}');
       debugPrint('  - Nom complet: ${client.nom} ${client.prenom}');
@@ -436,7 +451,7 @@ class _CreateClientScreenState extends State<CreateClientScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Client search section
-                    Container(
+                    if (!widget.createOnly) Container(
                       padding: EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         color: Colors.grey[50],

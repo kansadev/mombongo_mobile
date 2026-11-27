@@ -13,6 +13,11 @@ String apiErrorUserMessage(Object error) {
   final raw = _extractRawMessage(error);
   final normalized = raw.toLowerCase();
 
+  if (isPaymentAccountUnavailable(error)) {
+    return 'Ce site n’a pas de compte de paiement actif pour ce mode. '
+        'Choisissez un autre mode ou demandez à un administrateur d’activer le compte.';
+  }
+
   if (_containsResteAPayerError(normalized)) {
     return 'Impossible de retirer tous les articles : un paiement est encore associé à cette commande.';
   }
@@ -59,6 +64,11 @@ String apiErrorUserMessage(Object error) {
 
   return 'Une erreur est survenue. Veuillez réessayer.';
 }
+
+bool isPaymentAccountUnavailable(Object error) =>
+    error is ApiException &&
+    error.statusCode == 400 &&
+    error.message.toLowerCase().contains('aucun compte de paiement actif');
 
 bool isRetryableApiError(Object error) {
   final raw = _extractRawMessage(error).toLowerCase();

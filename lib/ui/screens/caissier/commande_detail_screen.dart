@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:mombongo/utils/google_fonts_compat.dart';
 import 'package:intl/intl.dart';
 import 'package:mombongo/services/service_locator.dart';
 import 'package:mombongo/ui/widgets/commande_invoice_generator.dart';

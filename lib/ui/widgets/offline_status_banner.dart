@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:mombongo/services/service_locator.dart';
 import 'package:mombongo/services/sync_service.dart';
+import 'package:mombongo/utils/google_fonts_compat.dart';
 
 /// Bandeau statut réseau + file d'attente ventes offline.
 class OfflineStatusBanner extends StatelessWidget {

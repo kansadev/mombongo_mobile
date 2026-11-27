@@ -14,7 +14,8 @@ import '../models/article_data.dart';
 class DatabaseService {
   static const String _boxName = 'mombongo_db';
   static const String _authBoxName = 'auth_data';
-  static const String offlineVentesQueueKey = 'offline_ventes';
+  static const String _legacyOfflineVentesKey = 'offline_ventes';
+  static const String _offlineVentePrefix = 'offline_vente:';
   
   late Box<dynamic> _mainBox;
   late Box<dynamic> _authBox;
@@ -29,6 +30,7 @@ class DatabaseService {
       
       // Open boxes
       _mainBox = await Hive.openBox(_boxName);
+      await _migrateOfflineVentes();
       try {
         _authBox = await Hive.openBox(_authBoxName);
       } catch (e) {
@@ -292,34 +294,35 @@ class DatabaseService {
 
   // --- File d'attente ventes offline ---
 
-  List<Map<String, dynamic>> getOfflineVentesQueue() {
-    try {
-      final raw = _mainBox.get(offlineVentesQueueKey);
-      if (raw is! List) return [];
-      return raw.map((item) {
-        if (item is Map<String, dynamic>) return item;
-        if (item is Map) {
-          return Map<String, dynamic>.from(item);
-        }
-        return <String, dynamic>{};
-      }).where((m) => m.isNotEmpty).toList();
-    } catch (e) {
-      if (kDebugMode) {
-        print('Erreur lecture queue offline_ventes: $e');
-      }
-      return [];
-    }
+  Future<void> _migrateOfflineVentes() async {
+    final legacy = _mainBox.get(_legacyOfflineVentesKey);
+    if (legacy is! List) return;
+    await _mainBox.putAll({
+      for (final entry in legacy.asMap().entries)
+        if (entry.value is Map && (entry.value as Map).isNotEmpty)
+          '${_offlineVentePrefix}legacy:${entry.key}': entry.value,
+    });
+    await _mainBox.delete(_legacyOfflineVentesKey);
   }
 
-  Future<void> saveOfflineVentesQueue(List<Map<String, dynamic>> queue) async {
-    await _mainBox.put(offlineVentesQueueKey, queue);
+  Map<String, Map<String, dynamic>> getPendingOfflineVentes() {
+    final result = <String, Map<String, dynamic>>{};
+    for (final key in _mainBox.keys.whereType<String>()) {
+      if (!key.startsWith(_offlineVentePrefix)) continue;
+      final entry = _mainBox.get(key);
+      if (entry is Map) result[key] = Map<String, dynamic>.from(entry);
+    }
+    return result;
   }
+
+  List<Map<String, dynamic>> getOfflineVentesQueue() =>
+      getPendingOfflineVentes().values.toList();
 
   Future<void> enqueueOfflineVente(Map<String, dynamic> entry) async {
-    final queue = getOfflineVentesQueue();
-    queue.add(entry);
-    await saveOfflineVentesQueue(queue);
+    await _mainBox.put('$_offlineVentePrefix${entry['localId']}', entry);
   }
+
+  Future<void> acknowledgeOfflineVente(String key) => _mainBox.delete(key);
 
   int get pendingOfflineVentesCount => getOfflineVentesQueue().length;
 

@@ -9,6 +9,9 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:mombongo/models/article_update_request.dart';
 import '../models/site.dart';
 import '../models/devise_model.dart';
+import '../models/moko_fee_estimate.dart';
+
+enum _MokoStatus { pending, confirmed, failed }
 
 class ApiService {
   // URLs des environnements
@@ -79,7 +82,7 @@ class ApiService {
           '--dart-define=ENV=prod (ou test, dev).',
         );
       }
-      return const ApiEnvironmentConfig(name: 'test', baseUrl: _baseUrlTest);
+      return const ApiEnvironmentConfig(name: 'dev', baseUrl: _baseUrlDev);
     }
 
     return ApiEnvironmentConfig(name: name, baseUrl: _baseUrls[name]!);
@@ -122,7 +125,11 @@ class ApiService {
     }
 
     if (kDebugMode) {
-      print('API Headers: $headers');
+      final safeHeaders = Map<String, String>.from(headers);
+      if (safeHeaders.containsKey('Authorization')) {
+        safeHeaders['Authorization'] = 'Bearer [REDACTED]';
+      }
+      print('API Headers: $safeHeaders');
       print('Base URL: $baseUrl');
     }
 
@@ -186,10 +193,7 @@ class ApiService {
                 .where((e) => e.trim().isNotEmpty)
                 .join(' | ');
             if (technicalDetail.isNotEmpty) {
-              errorDetails = {
-                ...mapBody,
-                'technicalErrors': technicalDetail,
-              };
+              errorDetails = {...mapBody, 'technicalErrors': technicalDetail};
             }
           }
         } else if (parsedErrorBody is String) {
@@ -309,6 +313,136 @@ class ApiService {
     return await _handleRequest(
       () => http.post(url, headers: _getHeaders(), body: body),
     );
+  }
+
+  Future<MokoFeeEstimate> estimerFraisMoko({
+    required num amount,
+    required String method,
+    required String currency,
+  }) async {
+    final url = Uri.parse('$baseUrl/api/MokoAfrika/fees/estimate').replace(
+      queryParameters: {
+        'amount': amount.toString(),
+        'method': method,
+        'currency': currency,
+      },
+    );
+    final response = await _handleRequest(
+      () => http.get(url, headers: _getHeaders()),
+    );
+    if (response is Map) {
+      return MokoFeeEstimate.fromJson(Map<String, dynamic>.from(response));
+    }
+    throw const FormatException('Réponse d\'estimation Moko invalide');
+  }
+
+  Future<Map<String, dynamic>> getMokoPayInStatus({
+    required String referencePayIn,
+  }) async {
+    final url = Uri.parse(
+      '$baseUrl/api/MokoAfrika/status/${Uri.encodeComponent(referencePayIn)}',
+    );
+    final response = await _handleRequest(
+      () => http.get(url, headers: _getHeaders()),
+    );
+    if (response is Map) {
+      return Map<String, dynamic>.from(response);
+    }
+    return {'raw': response};
+  }
+
+  Future<Map<String, dynamic>> attendreConfirmationMoko({
+    required String referencePayIn,
+    Duration timeout = const Duration(minutes: 2),
+    Duration interval = const Duration(seconds: 3),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final response = await getMokoPayInStatus(
+          referencePayIn: referencePayIn,
+        );
+        final status = _mokoStatusFromResponse(response);
+
+        if (status == _MokoStatus.confirmed) {
+          return response;
+        }
+        if (status == _MokoStatus.failed) {
+          throw ApiException('Paiement échoué.', 400, details: response);
+        }
+      } catch (e) {
+        if (e is ApiException) {
+          if (e.statusCode == 408 || e.statusCode == 502) {
+            final errorDetails = e.details ?? <String, dynamic>{};
+            throw ApiException(
+              'Impossible de vérifier le statut du paiement auprès de Moko. '
+              'Ne renvoyez pas la vente et vérifiez la transaction.',
+              502,
+              details: errorDetails,
+            );
+          }
+          if (e.statusCode == 400 ||
+              e.statusCode == 401 ||
+              e.statusCode == 403) {
+            rethrow;
+          }
+        } else if (!isOfflineOrNetworkError(e)) {
+          rethrow;
+        }
+      }
+
+      await Future<void>.delayed(interval);
+    }
+
+    throw ApiException(
+      'Paiement en attente de confirmation. Ne renvoyez pas la vente.',
+      408,
+      details: {'referencePayIn': referencePayIn},
+    );
+  }
+
+  _MokoStatus _mokoStatusFromResponse(Map<String, dynamic> response) {
+    final success = response['isSuccessStatusCode'];
+    final httpStatusCode = response['httpStatusCode'];
+    if (success == false ||
+        (httpStatusCode is num &&
+            (httpStatusCode < 200 || httpStatusCode >= 300))) {
+      throw ApiException(
+        'Impossible de vérifier le statut du paiement auprès de Moko. '
+        'Ne renvoyez pas la vente et vérifiez la transaction.',
+        502,
+        details: response,
+      );
+    }
+
+    final parsedBody = response['parsedBody'];
+    if (parsedBody is! Map) {
+      throw ApiException(
+        'Statut du paiement indisponible. Ne renvoyez pas la vente.',
+        502,
+        details: response,
+      );
+    }
+
+    final transactionStatus = parsedBody['Trans_Status']
+        ?.toString()
+        .trim()
+        .toLowerCase();
+    switch (transactionStatus) {
+      case 'successful':
+        return _MokoStatus.confirmed;
+      case 'pending':
+        return _MokoStatus.pending;
+      case 'failed':
+        return _MokoStatus.failed;
+      default:
+        throw ApiException(
+          'Statut du paiement absent ou inconnu. Ne renvoyez pas la vente.',
+          502,
+          details: response,
+        );
+    }
   }
 
   Future<List<dynamic>> getVentes() async {
@@ -1594,25 +1728,23 @@ class ApiService {
       'idUtilisateur': idUtilisateur,
     });
 
-    return _executeWithRetry<Map<String, dynamic>>(
-      () async {
-        if (kDebugMode) {
-          debugPrint('=== POST /api/Vente/retirer-produit ===');
-          debugPrint('Body: $body');
-        }
-        final response = await _handleRequest(
-          () => http.post(url, headers: _getHeaders(), body: body),
-        );
-        final map = response is Map<String, dynamic>
-            ? response
-            : <String, dynamic>{'success': true};
-        if (kDebugMode) {
-          debugPrint('=== RESPONSE retirer-produit ===');
-          debugPrint(jsonEncode(map));
-        }
-        return map;
-      },
-    );
+    return _executeWithRetry<Map<String, dynamic>>(() async {
+      if (kDebugMode) {
+        debugPrint('=== POST /api/Vente/retirer-produit ===');
+        debugPrint('Body: $body');
+      }
+      final response = await _handleRequest(
+        () => http.post(url, headers: _getHeaders(), body: body),
+      );
+      final map = response is Map<String, dynamic>
+          ? response
+          : <String, dynamic>{'success': true};
+      if (kDebugMode) {
+        debugPrint('=== RESPONSE retirer-produit ===');
+        debugPrint(jsonEncode(map));
+      }
+      return map;
+    });
   }
 
   Future<Map<String, dynamic>> reduireQuantiteProduitVente({
@@ -1629,25 +1761,23 @@ class ApiService {
       'idUtilisateur': idUtilisateur,
     });
 
-    return _executeWithRetry<Map<String, dynamic>>(
-      () async {
-        if (kDebugMode) {
-          debugPrint('=== POST /api/Vente/reduire-quantite ===');
-          debugPrint('Body: $body');
-        }
-        final response = await _handleRequest(
-          () => http.post(url, headers: _getHeaders(), body: body),
-        );
-        final map = response is Map<String, dynamic>
-            ? response
-            : <String, dynamic>{'success': true};
-        if (kDebugMode) {
-          debugPrint('=== RESPONSE reduire-quantite ===');
-          debugPrint(jsonEncode(map));
-        }
-        return map;
-      },
-    );
+    return _executeWithRetry<Map<String, dynamic>>(() async {
+      if (kDebugMode) {
+        debugPrint('=== POST /api/Vente/reduire-quantite ===');
+        debugPrint('Body: $body');
+      }
+      final response = await _handleRequest(
+        () => http.post(url, headers: _getHeaders(), body: body),
+      );
+      final map = response is Map<String, dynamic>
+          ? response
+          : <String, dynamic>{'success': true};
+      if (kDebugMode) {
+        debugPrint('=== RESPONSE reduire-quantite ===');
+        debugPrint(jsonEncode(map));
+      }
+      return map;
+    });
   }
 
   Future<Map<String, dynamic>> getVentesAnnulees({

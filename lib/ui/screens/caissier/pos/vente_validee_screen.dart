@@ -19,7 +19,9 @@ class VenteValideeScreen extends StatefulWidget {
     required this.saleResponse,
     required this.reference,
     required this.isOffline,
+    this.paymentConfirmationUnavailable = false,
     required this.paymentMethod,
+    required this.paymentMoney,
     required this.totalBase,
     required this.paidBase,
     required this.receivedDisplay,
@@ -34,10 +36,12 @@ class VenteValideeScreen extends StatefulWidget {
   final dynamic saleResponse;
   final String reference;
   final bool isOffline;
+  final bool paymentConfirmationUnavailable;
   final String paymentMethod;
+  final PosPaymentMoney paymentMoney;
   final double totalBase;
 
-  /// Montant encaissé, en devise de base (envoyé à l'API).
+  /// Montant encaissé, ramené à la devise de base.
   final double paidBase;
 
   /// Montant remis par le client et monnaie rendue, en devise affichée.
@@ -73,6 +77,7 @@ class _VenteValideeScreenState extends State<VenteValideeScreen> {
       saleResponse: widget.saleResponse,
       invoiceNumber: widget.reference,
       paidAmountOverride: widget.paidBase,
+      paymentMoney: widget.paymentMoney,
     );
   }
 
@@ -119,8 +124,13 @@ class _VenteValideeScreenState extends State<VenteValideeScreen> {
             _buildHeader(),
             const SizedBox(height: 20),
             _buildSummary(resteBase),
-            const SizedBox(height: 16),
-            _buildPrintPanel(),
+            if (widget.paymentConfirmationUnavailable) ...[
+              const SizedBox(height: 12),
+              _buildConfirmationUnavailableNotice(),
+            ] else ...[
+              const SizedBox(height: 16),
+              _buildPrintPanel(),
+            ],
             const SizedBox(height: 24),
             SizedBox(
               height: 56,
@@ -134,7 +144,9 @@ class _VenteValideeScreenState extends State<VenteValideeScreen> {
                   ),
                 ),
                 child: Text(
-                  'Nouvelle vente',
+                  widget.paymentConfirmationUnavailable
+                      ? 'Terminer'
+                      : 'Nouvelle vente',
                   style: GoogleFonts.poppins(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
@@ -169,14 +181,28 @@ class _VenteValideeScreenState extends State<VenteValideeScreen> {
           width: 72,
           height: 72,
           decoration: BoxDecoration(
-            color: widget.isPartial ? PosColors.terracotta : PosColors.green,
+            color: widget.paymentConfirmationUnavailable
+                ? PosColors.amber
+                : widget.isPartial
+                ? PosColors.terracotta
+                : PosColors.green,
             shape: BoxShape.circle,
           ),
-          child: const Icon(Icons.check_rounded, size: 40, color: Colors.white),
+          child: Icon(
+            widget.paymentConfirmationUnavailable
+                ? Icons.schedule_rounded
+                : Icons.check_rounded,
+            size: 40,
+            color: Colors.white,
+          ),
         ),
         const SizedBox(height: 12),
         Text(
-          widget.isPartial ? 'Acompte enregistré' : 'Vente enregistrée',
+          widget.paymentConfirmationUnavailable
+              ? 'Confirmation impossible'
+              : widget.isPartial
+              ? 'Acompte enregistré'
+              : 'Vente enregistrée',
           style: GoogleFonts.poppins(
             fontSize: 20,
             fontWeight: FontWeight.w600,
@@ -235,27 +261,90 @@ class _VenteValideeScreenState extends State<VenteValideeScreen> {
       ),
     );
 
-    final highlightColor = widget.isPartial
+    final highlightColor = widget.paymentConfirmationUnavailable
+        ? PosColors.amber
+        : widget.isPartial
         ? PosColors.terracotta
         : PosColors.green;
-    final highlightLabel = widget.isPartial ? 'Reste dû' : 'Monnaie à rendre';
-    final highlightValue = widget.isPartial
-        ? PosMoney.format(resteBase)
-        : PosMoney.formatDisplay(widget.changeDisplay);
+    final highlightLabel = widget.paymentConfirmationUnavailable
+        ? 'Résultat'
+        : widget.isPartial
+        ? 'Reste dû'
+        : widget.paymentMethod == 'Mobile Money'
+        ? 'Montant net réglé'
+        : 'Monnaie à rendre';
+    final highlightValue = widget.paymentConfirmationUnavailable
+        ? 'Non confirmé'
+        : widget.isPartial
+        ? widget.paymentMoney.format(resteBase)
+        : widget.paymentMethod == 'Mobile Money'
+        ? widget.paymentMoney.formatDisplay(widget.receivedDisplay)
+        : widget.paymentMoney.formatDisplay(widget.changeDisplay);
+
+    Map<String, dynamic>? electronicPayment;
+    if (widget.saleResponse is Map) {
+      final payment = (widget.saleResponse as Map)['paiementElectronique'];
+      if (payment is Map) {
+        electronicPayment = Map<String, dynamic>.from(payment);
+      }
+    }
+
+    double electronicNumber(String key) {
+      final value = electronicPayment?[key];
+      return value is num ? value.toDouble() : 0.0;
+    }
 
     return _Card(
       child: Column(
         children: [
-          line('Total', PosMoney.format(widget.totalBase)),
+          line('Total', widget.paymentMoney.format(widget.totalBase)),
           line(
-            'Reçu (${widget.paymentMethod.toLowerCase()})',
-            PosMoney.formatDisplay(widget.receivedDisplay),
+            widget.paymentConfirmationUnavailable
+                ? 'Montant net à vérifier'
+                : 'Reçu (${widget.paymentMethod.toLowerCase()})',
+            widget.paymentConfirmationUnavailable
+                ? widget.paymentMoney.format(widget.paidBase)
+                : widget.paymentMoney.formatDisplay(widget.receivedDisplay),
           ),
           if (widget.client != null)
             line(
               'Client',
               '${widget.client!.prenom} ${widget.client!.nom}'.trim(),
             ),
+          if (electronicPayment != null) ...[
+            line(
+              widget.paymentConfirmationUnavailable
+                  ? 'Montant net soumis'
+                  : 'Montant net crédité',
+              widget.paymentMoney.formatDisplay(electronicNumber('montantNet')),
+            ),
+            line(
+              widget.paymentConfirmationUnavailable
+                  ? 'Collecte demandée'
+                  : 'Montant débité',
+              widget.paymentMoney.formatDisplay(
+                electronicNumber('montantCollecte'),
+              ),
+            ),
+            line(
+              'Référence PayIn',
+              '${electronicPayment['referencePayIn'] ?? '-'}',
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                widget.paymentConfirmationUnavailable
+                    ? 'Aucune confirmation de débit reçue.'
+                    : 'Le PayOut est planifié par le serveur. '
+                          'La réception finale doit être suivie séparément.',
+                style: GoogleFonts.poppins(
+                  fontSize: 11,
+                  color: PosColors.muted,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
             child: Divider(height: 1, color: PosColors.lineSoft),
@@ -291,6 +380,46 @@ class _VenteValideeScreenState extends State<VenteValideeScreen> {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConfirmationUnavailableNotice() {
+    final payment = widget.saleResponse is Map
+        ? (widget.saleResponse as Map)['paiementElectronique']
+        : null;
+    final referencePayIn = payment is Map
+        ? payment['referencePayIn']?.toString()
+        : null;
+
+    return _Card(
+      child: Column(
+        children: [
+          Text(
+            'Le résultat du débit est indisponible. Le paiement peut avoir été traité. '
+            'Ne soumettez pas ce ticket une deuxième fois.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(fontSize: 13, color: PosColors.ink),
+          ),
+          if (referencePayIn != null && referencePayIn.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Référence PayIn : $referencePayIn',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: PosColors.amber,
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            'Conservez les références ci-dessus pour le rapprochement.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(fontSize: 12, color: PosColors.muted),
           ),
         ],
       ),

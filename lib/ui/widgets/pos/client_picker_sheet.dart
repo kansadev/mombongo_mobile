@@ -19,6 +19,7 @@ class ClientPick {
 Future<ClientPick?> showClientPickerSheet(
   BuildContext context, {
   Client? current,
+  bool requireClient = false,
 }) {
   return showModalBottomSheet<ClientPick>(
     context: context,
@@ -27,7 +28,8 @@ Future<ClientPick?> showClientPickerSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => _ClientPickerSheet(current: current),
+    builder: (_) =>
+        _ClientPickerSheet(current: current, requireClient: requireClient),
   );
 }
 
@@ -37,16 +39,10 @@ Client? clientFromSearchResult(Map<String, dynamic> raw) {
   try {
     final data = Map<String, dynamic>.from(raw);
 
-    if (data.containsKey('idClient') && !data.containsKey('id')) {
-      final idValue = data['idClient'];
-      if (idValue is num) {
-        data['id'] = idValue.toInt();
-      } else if (idValue is String && int.tryParse(idValue) != null) {
-        data['id'] = int.parse(idValue);
-      } else {
-        return null;
-      }
-    }
+    final idValue = data['id'] ?? data['idClient'];
+    final id = idValue is num ? idValue.toInt() : int.tryParse('$idValue');
+    if (id == null || id <= 0) return null;
+    data['id'] = id;
 
     if (data['dateCreation'] == null) {
       data['dateCreation'] = DateTime.now().toIso8601String();
@@ -73,9 +69,10 @@ Client? clientFromSearchResult(Map<String, dynamic> raw) {
 }
 
 class _ClientPickerSheet extends StatefulWidget {
-  const _ClientPickerSheet({this.current});
+  const _ClientPickerSheet({this.current, required this.requireClient});
 
   final Client? current;
+  final bool requireClient;
 
   @override
   State<_ClientPickerSheet> createState() => _ClientPickerSheetState();
@@ -86,6 +83,7 @@ class _ClientPickerSheetState extends State<_ClientPickerSheet> {
   Timer? _debounce;
   List<Client> _results = [];
   bool _loading = false;
+  bool _creating = false;
   String? _error;
   int _requestId = 0;
 
@@ -98,6 +96,12 @@ class _ClientPickerSheetState extends State<_ClientPickerSheet> {
 
   void _onChanged(String value) {
     _debounce?.cancel();
+    _requestId++;
+    setState(() {
+      _results = [];
+      _error = null;
+      _loading = value.trim().length >= 2;
+    });
     _debounce = Timer(const Duration(milliseconds: 400), () => _search(value));
   }
 
@@ -147,12 +151,20 @@ class _ClientPickerSheetState extends State<_ClientPickerSheet> {
   }
 
   Future<void> _createClient() async {
-    final created = await Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => const CreateClientScreen()));
-    if (!mounted) return;
-    if (created is Client) {
-      Navigator.of(context).pop(ClientPick(created));
+    if (_creating) return;
+    setState(() => _creating = true);
+    try {
+      FocusScope.of(context).unfocus();
+      final created = await Navigator.of(context).push<Client>(
+        MaterialPageRoute(
+          builder: (_) => const CreateClientScreen(createOnly: true),
+        ),
+      );
+      if (mounted && created != null) {
+        Navigator.of(context).pop(ClientPick(created));
+      }
+    } finally {
+      if (mounted) setState(() => _creating = false);
     }
   }
 
@@ -170,9 +182,8 @@ class _ClientPickerSheetState extends State<_ClientPickerSheet> {
           ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: ListView(
+              shrinkWrap: true,
               children: [
                 Center(
                   child: Container(
@@ -186,20 +197,29 @@ class _ClientPickerSheetState extends State<_ClientPickerSheet> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Client de la vente',
+                  widget.requireClient
+                      ? 'Client de l’acompte'
+                      : 'Client de la vente',
                   style: GoogleFonts.poppins(
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
                     color: PosColors.ink,
                   ),
                 ),
+                if (widget.requireClient)
+                  const Text(
+                    'Choisissez ou créez le client qui devra régler le solde.',
+                  ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _controller,
                   autofocus: true,
                   onChanged: _onChanged,
                   textInputAction: TextInputAction.search,
-                  onSubmitted: _search,
+                  onSubmitted: (value) {
+                    _debounce?.cancel();
+                    _search(value);
+                  },
                   style: GoogleFonts.poppins(fontSize: 14),
                   decoration: InputDecoration(
                     hintText: 'Nom, téléphone ou e-mail',
@@ -219,28 +239,30 @@ class _ClientPickerSheetState extends State<_ClientPickerSheet> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            Navigator.of(context).pop(const ClientPick(null)),
-                        icon: const Icon(Icons.storefront_outlined),
-                        label: const Text('Client comptoir'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: PosColors.ink,
-                          minimumSize: const Size.fromHeight(46),
-                          side: const BorderSide(color: PosColors.line),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                    if (!widget.requireClient) ...[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () =>
+                              Navigator.of(context).pop(const ClientPick(null)),
+                          icon: const Icon(Icons.storefront_outlined),
+                          label: const Text('Client comptoir'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: PosColors.ink,
+                            minimumSize: const Size.fromHeight(46),
+                            side: const BorderSide(color: PosColors.line),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                    ],
                     Expanded(
                       child: ElevatedButton.icon(
-                        onPressed: _createClient,
+                        onPressed: _creating ? null : _createClient,
                         icon: const Icon(Icons.person_add_alt_1_outlined),
-                        label: const Text('Nouveau'),
+                        label: const Text('Créer un client'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: PosColors.ink,
                           foregroundColor: Colors.white,
@@ -279,50 +301,50 @@ class _ClientPickerSheetState extends State<_ClientPickerSheet> {
                     ),
                   )
                 else
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: _results.length,
-                      separatorBuilder: (_, _) =>
-                          const Divider(height: 1, color: PosColors.lineSoft),
-                      itemBuilder: (context, index) {
-                        final client = _results[index];
-                        final selected = widget.current?.id == client.id;
-                        final details = [
-                          client.telephone ?? '',
-                          client.email ?? '',
-                        ].where((v) => v.isNotEmpty).join(' · ');
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 4,
+                  ListView.separated(
+                    shrinkWrap: true,
+                    primary: false,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: _results.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, color: PosColors.lineSoft),
+                    itemBuilder: (context, index) {
+                      final client = _results[index];
+                      final selected = widget.current?.id == client.id;
+                      final details = [
+                        client.telephone ?? '',
+                        client.email ?? '',
+                      ].where((v) => v.isNotEmpty).join(' · ');
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                        ),
+                        leading: CircleAvatar(
+                          backgroundColor: PosColors.greenSoft,
+                          foregroundColor: PosColors.green,
+                          child: Text(
+                            client.nom.isNotEmpty
+                                ? client.nom[0].toUpperCase()
+                                : '?',
                           ),
-                          leading: CircleAvatar(
-                            backgroundColor: PosColors.greenSoft,
-                            foregroundColor: PosColors.green,
-                            child: Text(
-                              client.nom.isNotEmpty
-                                  ? client.nom[0].toUpperCase()
-                                  : '?',
-                            ),
+                        ),
+                        title: Text(
+                          '${client.prenom} ${client.nom}'.trim(),
+                          style: GoogleFonts.poppins(
+                            fontWeight: FontWeight.w500,
                           ),
-                          title: Text(
-                            '${client.prenom} ${client.nom}'.trim(),
-                            style: GoogleFonts.poppins(
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          subtitle: details.isEmpty ? null : Text(details),
-                          trailing: selected
-                              ? const Icon(
-                                  Icons.check_circle,
-                                  color: PosColors.green,
-                                )
-                              : null,
-                          onTap: () =>
-                              Navigator.of(context).pop(ClientPick(client)),
-                        );
-                      },
-                    ),
+                        ),
+                        subtitle: details.isEmpty ? null : Text(details),
+                        trailing: selected
+                            ? const Icon(
+                                Icons.check_circle,
+                                color: PosColors.green,
+                              )
+                            : null,
+                        onTap: () =>
+                            Navigator.of(context).pop(ClientPick(client)),
+                      );
+                    },
                   ),
               ],
             ),

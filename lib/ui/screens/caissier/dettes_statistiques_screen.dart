@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:mombongo/utils/google_fonts_compat.dart';
 import 'package:mombongo/services/service_locator.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:mombongo/utils/api_error_message.dart';

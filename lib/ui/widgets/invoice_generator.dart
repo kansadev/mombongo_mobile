@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:mombongo/models/client.dart';
 import 'package:mombongo/models/utilisateur.dart';
 import 'package:mombongo/services/app_currency_preference.dart';
+import 'package:mombongo/utils/pos_money.dart';
 import 'package:mombongo/services/cart_service.dart';
 import 'package:mombongo/services/service_locator.dart';
 import 'package:mombongo/utils/receipt/receipt_paper.dart';
@@ -22,6 +23,7 @@ class InvoiceGenerator {
   final dynamic saleResponse;
   final String invoiceNumber;
   final double? paidAmountOverride; // Optional override for paid amount
+  final PosPaymentMoney? paymentMoney;
 
   InvoiceGenerator({
     required this.context,
@@ -30,7 +32,12 @@ class InvoiceGenerator {
     required this.saleResponse,
     required this.invoiceNumber,
     this.paidAmountOverride,
+    this.paymentMoney,
   });
+
+  String _formatAmount(double amount) =>
+      paymentMoney?.format(amount) ??
+      AppCurrencyPreference.formatCurrency(amount);
 
   /// Hauteur historique de la page des factures (mm).
   static const double _pageHeightMm = 350;
@@ -160,7 +167,9 @@ class InvoiceGenerator {
                 (item) => ReceiptItemRow(
                   name: item.article.libelle,
                   quantity: item.quantity.toString(),
-                  amount: tauxService.formatPrice(item.totalPrice),
+                  amount:
+                      paymentMoney?.format(item.totalPrice) ??
+                      tauxService.formatPrice(item.totalPrice),
                 ),
               )
               .toList(),
@@ -180,22 +189,14 @@ class InvoiceGenerator {
         pdf_lib.SizedBox(height: 4),
         // Remise affichée uniquement si une remise a été appliquée.
         if (discount > 0) ...[
-          receiptRow(
-            'Sous-total:',
-            AppCurrencyPreference.formatCurrency(_subtotal),
-            size: 8,
-          ),
+          receiptRow('Sous-total:', _formatAmount(_subtotal), size: 8),
           pdf_lib.SizedBox(height: 3),
-          receiptRow(
-            'Remise:',
-            '-${AppCurrencyPreference.formatCurrency(discount)}',
-            size: 8,
-          ),
+          receiptRow('Remise:', '-${_formatAmount(discount)}', size: 8),
           pdf_lib.SizedBox(height: 3),
         ],
         receiptRow(
           'TOTAL:',
-          AppCurrencyPreference.formatCurrency(_total),
+          _formatAmount(_total),
           size: 10,
           boldLabel: true,
           boldValue: true,
@@ -255,19 +256,39 @@ class InvoiceGenerator {
         pdf_lib.SizedBox(height: 2),
         receiptRow('Type de Transaction:', typeTransaction, boldValue: true),
         pdf_lib.SizedBox(height: 2),
-        receiptRow(
-          'Montant payé:',
-          AppCurrencyPreference.formatCurrency(paidAmount),
-          boldValue: true,
-        ),
+        receiptRow('Montant payé:', _formatAmount(paidAmount), boldValue: true),
+        if (saleResponse is Map &&
+            (saleResponse as Map)['paiementElectronique'] is Map) ...[
+          pdf_lib.SizedBox(height: 2),
+          ...(() {
+            final payment = Map<String, dynamic>.from(
+              (saleResponse as Map)['paiementElectronique'] as Map,
+            );
+            final referencePayIn = payment['referencePayIn']?.toString() ?? '';
+            final collecte = payment['montantCollecte'] is num
+                ? (payment['montantCollecte'] as num).toDouble()
+                : 0.0;
+            return <pdf_lib.Widget>[
+              if (collecte > 0)
+                receiptRow(
+                  'Montant débité:',
+                  paymentMoney?.formatDisplay(collecte) ??
+                      _formatAmount(collecte),
+                  boldValue: true,
+                ),
+              if (referencePayIn.isNotEmpty) ...[
+                pdf_lib.SizedBox(height: 2),
+                receiptRow('Référence PayIn:', referencePayIn),
+              ],
+              pdf_lib.SizedBox(height: 2),
+              receiptText('PayOut planifié par le serveur', italic: true),
+            ];
+          })(),
+        ],
         if (remaining > 0) ...[
           pdf_lib.SizedBox(height: 2),
           // Même conversion de devise que les autres montants du reçu.
-          receiptRow(
-            'Reste dû:',
-            AppCurrencyPreference.formatCurrency(remaining),
-            boldValue: true,
-          ),
+          receiptRow('Reste dû:', _formatAmount(remaining), boldValue: true),
         ],
         pdf_lib.SizedBox(height: 2),
         receiptRow('Ref:', _reference),

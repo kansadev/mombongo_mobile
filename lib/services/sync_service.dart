@@ -46,29 +46,22 @@ class SyncService extends ChangeNotifier {
 
   Future<SyncVentesResult> syncNow({bool triggeredByReconnect = false}) async {
     if (_isSyncing) {
-      return SyncVentesResult(
-        synced: 0,
-        failed: 0,
-        remaining: _pendingCount,
-      );
-    }
-
-    final online = await _connectivity.checkNow();
-    _isOnline = online;
-    if (!online) {
-      _lastSyncMessage = 'Hors ligne — synchronisation impossible';
-      notifyListeners();
-      return SyncVentesResult(
-        synced: 0,
-        failed: 0,
-        remaining: _venteRepository.pendingOfflineCount,
-      );
+      return SyncVentesResult(synced: 0, failed: 0, remaining: _pendingCount);
     }
 
     _isSyncing = true;
     notifyListeners();
 
     try {
+      _isOnline = await _connectivity.checkNow();
+      if (!_isOnline) {
+        _lastSyncMessage = 'Hors ligne — synchronisation impossible';
+        return SyncVentesResult(
+          synced: 0,
+          failed: 0,
+          remaining: _venteRepository.pendingOfflineCount,
+        );
+      }
       final result = await _venteRepository.syncOfflineVentes();
       _refreshPendingCount();
 
